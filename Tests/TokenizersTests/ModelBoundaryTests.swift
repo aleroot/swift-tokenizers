@@ -121,6 +121,63 @@ struct ModelBoundaryTests {
         }
     }
 
+    @Test("ByteLevel BPE accepts an added-only unknown with full byte coverage",
+          arguments: [false, true], [false, true])
+    func byteLevelAddedUnknown(packed: Bool, modelByteLevel: Bool) throws {
+        let vocab = Dictionary(uniqueKeysWithValues: byteEncoderTable.enumerated().map { ($0.element, $0.offset) })
+        let preTokenizer = modelByteLevel ? "null" :
+            """
+            {"type":"Sequence","pretokenizers":[
+                {"type":"ByteLevel","add_prefix_space":false,"use_regex":false}]}
+            """
+        let json = """
+            {"model":{"type":"BPE","byte_level":\(modelByteLevel),"unk_token":"<unk>","vocab":VOCAB,"merges":[]},
+             "pre_tokenizer":\(preTokenizer),"decoder":{"type":"ByteLevel"},
+             "added_tokens":[{"id":256,"content":"<|im_start|>","special":true},
+                             {"id":258,"content":"<unk>","special":true}]}
+            """
+        let serialized = String(decoding: try JSONEncoder().encode(vocab), as: UTF8.self)
+        let tokenizer = try tokenizer(json.replacingOccurrences(of: "VOCAB", with: serialized), packed: packed)
+        let text = "<|im_start|>é<unk>"
+        let ids = [256] + "é".utf8.map(Int.init) + [258]
+        #expect(tokenizer.unknownTokenId == 258)
+        #expect(tokenizer.convertIdToToken(258) == "<unk>")
+        #expect(tokenizer.encode(text: text, addSpecialTokens: false) == ids)
+        let encoding = try tokenizer.encode(text: text, addSpecialTokens: false, withOffsets: true)
+        #expect(encoding.ids == ids)
+        #expect(encoding.offsets == [0..<12, 12..<14, 12..<14, 14..<19])
+
+        #expect(tokenizer.decode(tokens: ids, skipSpecialTokens: true) == "é")
+        for sample in ["hello world", "你好", "👩🏽‍💻", "\u{10FFFF}"] {
+            let bytes = sample.utf8.map(Int.init)
+            #expect(tokenizer.encode(text: sample, addSpecialTokens: false) == bytes)
+            #expect(tokenizer.decode(tokens: bytes) == sample)
+        }
+
+        let incomplete = vocab.filter { $0.value != 195 }
+        let incompleteJSON = String(decoding: try JSONEncoder().encode(incomplete), as: UTF8.self)
+        let configured = json.replacingOccurrences(of: "VOCAB", with: serialized)
+        let invalidConfigurations = [
+            json.replacingOccurrences(of: "VOCAB", with: incompleteJSON),
+            json.replacingOccurrences(of: "VOCAB", with: incompleteJSON)
+                .replacingOccurrences(of: #""content":"<unk>","special":true}]"#,
+                                     with: #""content":"<unk>","special":true},{"id":195,"content":"Ã"}]"#),
+            configured.replacingOccurrences(of: #""unk_token":"<unk>""#, with: #""unk_token":"<missing>""#),
+            configured.replacingOccurrences(of: #""merges":[]"#, with: #""merges":[],"continuing_subword_prefix":"prefix""#),
+            configured.replacingOccurrences(of: #""merges":[]"#, with: #""merges":[],"end_of_word_suffix":"</w>""#),
+            configured.replacingOccurrences(of: #""pre_tokenizer":\#(preTokenizer)"#, with: #""pre_tokenizer":null"#)
+                .replacingOccurrences(of: #""byte_level":true"#, with: #""byte_level":false"#),
+        ]
+        for invalid in invalidConfigurations {
+            #expect {
+                try self.tokenizer(invalid, packed: packed)
+            } throws: { error in
+                guard case let TokenizerError.invalidConfiguration(message) = error else { return false }
+                return message == "BPE unknown token is absent from the model vocabulary"
+            }
+        }
+    }
+
     @Test("BPE uses its serialized unknown token and fusion policy", arguments: [false, true])
     func bpeModelUnknownPolicy(packed: Bool) throws {
         for field in [#""unk_token":"<unk>","#, #""unk_token":null,"#, ""] {

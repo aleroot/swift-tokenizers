@@ -46,6 +46,7 @@ enum TokenizerModel {
         tokenizerConfig: Config,
         tokenizerData: Config,
         addedTokens: [String: Int],
+        usesByteLevelInput: Bool,
         strict: Bool = true
     ) throws -> any TokenizingModel {
         let tokenizerName = tokenizerConfig.tokenizerClass.string()?.replacingOccurrences(of: "Fast", with: "")
@@ -62,6 +63,11 @@ enum TokenizerModel {
             throw TokenizerError.missingTokenizerClassInConfig
         } else {
             tokenizerClass = BPETokenizer.self
+        }
+        if tokenizerClass == BPETokenizer.self {
+            return try BPETokenizer(
+                tokenizerConfig: tokenizerConfig, tokenizerData: tokenizerData, addedTokens: addedTokens,
+                usesByteLevelInput: usesByteLevelInput)
         }
         return try tokenizerClass.init(
             tokenizerConfig: tokenizerConfig, tokenizerData: tokenizerData, addedTokens: addedTokens)

@@ -342,7 +342,15 @@ final class BPETokenizer: PreTrainedTokenizerModel, FastTokenizingModel, @unchec
         return intern.finish()
     }
 
-    required init(tokenizerConfig: Config, tokenizerData: Config, addedTokens: [String: Int]) throws {
+    required convenience init(tokenizerConfig: Config, tokenizerData: Config, addedTokens: [String: Int]) throws {
+        try self.init(
+            tokenizerConfig: tokenizerConfig, tokenizerData: tokenizerData, addedTokens: addedTokens,
+            usesByteLevelInput: false)
+    }
+
+    init(
+        tokenizerConfig: Config, tokenizerData: Config, addedTokens: [String: Int], usesByteLevelInput: Bool
+    ) throws {
         if !tokenizerData.model.dropout.isNull() {
             guard let dropout = tokenizerData.model.dropout.double(), dropout >= 0, dropout <= 1 else {
                 throw TokenizerError.invalidConfiguration("BPE dropout must be between zero and one")
@@ -360,15 +368,25 @@ final class BPETokenizer: PreTrainedTokenizerModel, FastTokenizingModel, @unchec
         // Validate before allocating the owned symbol buffers: ordinary encode cannot throw.
         let modelUnknown = tokenizerData.model.unkToken.string()
         modelUnknownTokenId = modelUnknown.flatMap { modelVocabulary.id(of: $0) }
-        if modelUnknown != nil, modelUnknownTokenId == nil {
-            throw TokenizerError.invalidConfiguration("BPE unknown token is absent from the model vocabulary")
+        continuingPrefix = tokenizerData.model.continuingSubwordPrefix.string(or: "")
+        endSuffix = tokenizerData.model.endOfWordSuffix.string(or: "")
+        var byteIds = [Int32](repeating: -1, count: 256)
+        for b in 0..<256 {
+            byteIds[b] = modelVocabulary.id(ofScalar: Unicode.Scalar(ByteLevelAlphabet.byteToScalar[b])!)
+        }
+        if let modelUnknown, modelUnknownTokenId == nil {
+            // A complete ByteLevel alphabet makes the missing BPE fallback unreachable.
+            // Keep the added token available to the wrapper at its serialized ID.
+            guard addedTokens[modelUnknown] != nil, usesByteLevelInput,
+                continuingPrefix.isEmpty, endSuffix.isEmpty, !byteIds.contains(-1)
+            else {
+                throw TokenizerError.invalidConfiguration("BPE unknown token is absent from the model vocabulary")
+            }
         }
         // GPT-2/Whisper expose an unknown special-token ID even when BPE has no fallback.
         // Keep that wrapper API without letting it alter the serialized segmentation rules.
         unknownToken = TokenizerModel.unknownToken(from: tokenizerConfig) ?? modelUnknown
         unknownTokenId = unknownToken.flatMap { vocab.id(of: $0) }
-        continuingPrefix = tokenizerData.model.continuingSubwordPrefix.string(or: "")
-        endSuffix = tokenizerData.model.endOfWordSuffix.string(or: "")
         ignoreMerges = tokenizerData.model.ignoreMerges.boolean(or: false)
 
         let built: (table: MergeTable, symbolCount: Int, chunking: Bool, guards: [(bytes: [UInt8], offset: Int)])
@@ -388,10 +406,6 @@ final class BPETokenizer: PreTrainedTokenizerModel, FastTokenizingModel, @unchec
         metaspaceChunking = built.chunking
         metaspaceChunkGuards = built.guards
 
-        var byteIds = [Int32](repeating: -1, count: 256)
-        for b in 0..<256 {
-            byteIds[b] = modelVocabulary.id(ofScalar: Unicode.Scalar(ByteLevelAlphabet.byteToScalar[b])!)
-        }
         byteSymbolIds = Self.owned(byteIds)
 
         var scalarIds = [Int32](repeating: -1, count: Int(Self.scalarTableLimit))

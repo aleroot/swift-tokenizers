@@ -138,8 +138,10 @@ public class PreTrainedTokenizer: @unchecked Sendable, Tokenizer {
             self.tokenizerConfig = tokenizerConfig
         }
 
+        let preTokenizerStages = try PreTokenizerFactory.stages(preTokenizer, model: tokenizerData.model)
         let model = try TokenizerModel.from(
-            tokenizerConfig: tokenizerConfig, tokenizerData: tokenizerData, addedTokens: addedTokens, strict: strict)
+            tokenizerConfig: tokenizerConfig, tokenizerData: tokenizerData, addedTokens: addedTokens,
+            usesByteLevelInput: preTokenizerStages.last?.shape == .byteLevel, strict: strict)
         self.model = model
         cleanUpTokenizationSpaces = Self.cleansUpTokenizationSpaces(tokenizerConfig, model: model)
         self.postProcessor = postProcessor?.bindingVocabulary(
@@ -154,8 +156,7 @@ public class PreTrainedTokenizer: @unchecked Sendable, Tokenizer {
             splitter: AddedTokenSplitter(tokens: splitterTokens),
             normalizer: normalizer ?? IdentityNormalizer(),
             normalizedSplitter: AddedTokenSplitter(tokens: normalizedTokens),
-            preTokenizer: PreTokenizationRunner(
-                stages: try PreTokenizerFactory.stages(preTokenizer, model: tokenizerData.model)),
+            preTokenizer: PreTokenizationRunner(stages: preTokenizerStages),
             fuseUnknownId: fusesUnknown ? model.unknownTokenId : nil
         )
 
