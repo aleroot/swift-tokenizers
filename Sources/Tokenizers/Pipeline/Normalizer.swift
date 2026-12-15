@@ -987,12 +987,35 @@ enum StringReplacePattern: Sendable {
         switch self {
         case let .regexp(regexp, replacement):
             let text = String(decoding: bytes, as: UTF8.self)
-            let range = NSRange(text.startIndex..., in: text)
-            ASCII.append(
-                regexp.stringByReplacingMatches(
-                    in: text, options: [], range: range,
-                    withTemplate: NSRegularExpression.escapedTemplate(for: replacement)),
-                to: &output)
+            // ICU reports UTF-16 offsets; convert all boundaries in one scalar pass.
+            var byteOffsets = [Int](repeating: -1, count: text.utf16.count + 1)
+            var utf16Offset = 0
+            var byteOffset = 0
+            for scalar in text.unicodeScalars {
+                byteOffsets[utf16Offset] = byteOffset
+                utf16Offset += scalar.value > 0xFFFF ? 2 : 1
+                byteOffset += scalar.utf8.count
+            }
+            byteOffsets[utf16Offset] = byteOffset
+            let content = Array(replacement.utf8)
+            let matches = regexp.matches(in: text, range: NSRange(location: 0, length: utf16Offset))
+            var storage = text
+            storage.withUTF8 { source in
+                var cursor = 0
+                var lastMatchEnd: Int?
+                for match in matches {
+                    let start = byteOffsets[match.range.location]
+                    let end = byteOffsets[NSMaxRange(match.range)]
+                    guard start >= 0, end >= 0 else { continue }
+                    // Oniguruma's find_iter skips an empty match where the previous match ended; ICU reports it.
+                    if start == end, start == lastMatchEnd { continue }
+                    output.append(contentsOf: UnsafeBufferPointer(rebasing: source[cursor..<start]))
+                    output.append(contentsOf: content)
+                    cursor = end
+                    lastMatchEnd = end
+                }
+                output.append(contentsOf: UnsafeBufferPointer(rebasing: source[cursor...]))
+            }
         case let .string(pattern, replacement):
             Self.replaceLiteral(bytes, pattern: pattern, with: replacement, into: &output)
         case let .run(_, _, replacement):

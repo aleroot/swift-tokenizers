@@ -954,10 +954,14 @@ final class SplitPreTokenizer: ByteSplitter {
         byteOffsets[utf16Offset] = byteOffset
         var partitions: [(range: Range<Int>, matched: Bool)] = []
         var cursor = 0
+        var lastMatchEnd: Int?
         for match in regex.matches(in: text, range: NSRange(location: 0, length: utf16Offset)) {
             let start = byteOffsets[match.range.location]
             let end = byteOffsets[NSMaxRange(match.range)]
             guard start >= 0, end >= 0 else { continue }
+            // Oniguruma's find_iter skips an empty match where the previous match ended; ICU reports it.
+            if start == end, start == lastMatchEnd { continue }
+            lastMatchEnd = end
             if start > cursor { partitions.append((cursor..<start, invert)) }
             partitions.append((start..<end, !invert))
             cursor = end

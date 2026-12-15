@@ -186,9 +186,13 @@ extension AlignedText {
                 origins.append(contentsOf: repeatElement(unit.origin, count: unit.scalar.utf8.count))
             }
         }
+        var lastMatchEnd: Int?
         for match in regex.matches(in: source, range: NSRange(location: 0, length: source.utf16.count)) {
             let start = utf16ToByte[match.range.location]
             let next = utf16ToByte[NSMaxRange(match.range)]
+            // Oniguruma's find_iter skips an empty match where the previous match ended; ICU reports it.
+            if start == next, start == lastMatchEnd { continue }
+            lastMatchEnd = next
             appendOriginal(end..<start)
             var previous = next - 1
             while previous > 0, bytes[bytes.startIndex + previous] & 0xC0 == 0x80 { previous -= 1 }

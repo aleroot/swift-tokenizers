@@ -645,6 +645,29 @@ struct OnigurumaDialectTests {
         #expect(try isolated(#"\x41{2}+"#, "AAAAA") == ["AAAA", "A"])
     }
 
+    /// Oniguruma's match iteration skips an empty match where the previous match ended; ICU
+    /// reports it, which split merged pieces and doubled Replace content.
+    @Test("No empty match right after a match")
+    func emptyMatchAfterMatch() throws {
+        func split(_ pattern: String, _ behavior: String, invert: Bool = false, _ text: String) throws -> [String] {
+            try SplitPreTokenizer(
+                config: ["pattern": ["Regex": Config(pattern)], "behavior": Config(behavior), "invert": Config(invert)]
+            ).preTokenize(text: text)
+        }
+        #expect(try split("x*", "MergedWithNext", "xxaxx") == ["xxa", "xx"])
+        #expect(try split("x*", "MergedWithPrevious", invert: true, "xxaxx") == ["xxa", "xx"])
+        #expect(try split(#"\s*"#, "MergedWithPrevious", "a b  c") == ["a ", "b  ", "c"])
+
+        func replace(_ pattern: String, _ text: String) throws -> String {
+            try ReplaceNormalizer(config: ["pattern": ["Regex": Config(pattern)], "content": "_"]).normalize(text: text)
+        }
+        #expect(try replace("x*", "xxaxx") == "_a_")
+        #expect(try replace(" ?", "a b") == "_a_b_")
+        #expect(try replace(#"\s*"#, "a  b") == "_a_b_")
+        let decoder = try ReplaceDecoder(config: ["pattern": ["Regex": "a*"], "content": "_"])
+        #expect(decoder.decode(tokens: ["baab"]) == ["_b_b_"])
+    }
+
     @Test("Only \\n is a line terminator, as in Ruby syntax")
     func lineTerminators() throws {
         // `$` matches between `\r` and `\n`; `.` matches `\r`, NEL and the Unicode separators.
