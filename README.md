@@ -51,7 +51,7 @@ let text = tokenizer.decode(tokens: ids)          // "Hello world"
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/aleroot/swift-tokenizers", from: "1.1.1"),
+    .package(url: "https://github.com/aleroot/swift-tokenizers", from: "1.2.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -175,7 +175,7 @@ For local inference, keep the `Tokenizers` module name and swap the package depe
 .product(name: "Tokenizers", package: "swift-transformers"),
 
 // after
-.package(url: "https://github.com/aleroot/swift-tokenizers", from: "1.1.1"),
+.package(url: "https://github.com/aleroot/swift-tokenizers", from: "1.2.0"),
 .product(name: "Tokenizers", package: "swift-tokenizers"),
 ```
 
