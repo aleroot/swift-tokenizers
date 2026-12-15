@@ -375,9 +375,10 @@ final class BPETokenizer: PreTrainedTokenizerModel, FastTokenizingModel, @unchec
             byteIds[b] = modelVocabulary.id(ofScalar: Unicode.Scalar(ByteLevelAlphabet.byteToScalar[b])!)
         }
         if let modelUnknown, modelUnknownTokenId == nil {
-            // A complete ByteLevel alphabet makes the missing BPE fallback unreachable.
-            // Keep the added token available to the wrapper at its serialized ID.
-            guard addedTokens[modelUnknown] != nil, usesByteLevelInput,
+            // A complete ByteLevel alphabet makes the missing BPE fallback unreachable, as for
+            // poolside/Laguna-XS.2, whose `[UNK]` is in neither vocabulary. An added token keeps
+            // its serialized ID for the wrapper.
+            guard usesByteLevelInput,
                 continuingPrefix.isEmpty, endSuffix.isEmpty, !byteIds.contains(-1)
             else {
                 throw TokenizerError.invalidConfiguration("BPE unknown token is absent from the model vocabulary")

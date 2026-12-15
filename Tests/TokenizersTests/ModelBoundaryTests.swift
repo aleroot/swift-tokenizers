@@ -121,7 +121,7 @@ struct ModelBoundaryTests {
         }
     }
 
-    @Test("ByteLevel BPE accepts an added-only unknown with full byte coverage",
+    @Test("ByteLevel BPE accepts an out-of-vocabulary unknown with full byte coverage",
           arguments: [false, true], [false, true])
     func byteLevelAddedUnknown(packed: Bool, modelByteLevel: Bool) throws {
         let vocab = Dictionary(uniqueKeysWithValues: byteEncoderTable.enumerated().map { ($0.element, $0.offset) })
@@ -157,12 +157,18 @@ struct ModelBoundaryTests {
         let incomplete = vocab.filter { $0.value != 195 }
         let incompleteJSON = String(decoding: try JSONEncoder().encode(incomplete), as: UTF8.self)
         let configured = json.replacingOccurrences(of: "VOCAB", with: serialized)
+
+        // poolside/Laguna-XS.2 names an unknown token that no vocabulary holds; 0.23 loads it.
+        let unlisted = try self.tokenizer(
+            configured.replacingOccurrences(of: #""unk_token":"<unk>""#, with: #""unk_token":"<missing>""#),
+            packed: packed)
+        #expect(unlisted.unknownTokenId == nil)
+        #expect(unlisted.encode(text: text, addSpecialTokens: false) == ids)
         let invalidConfigurations = [
             json.replacingOccurrences(of: "VOCAB", with: incompleteJSON),
             json.replacingOccurrences(of: "VOCAB", with: incompleteJSON)
                 .replacingOccurrences(of: #""content":"<unk>","special":true}]"#,
                                      with: #""content":"<unk>","special":true},{"id":195,"content":"Ã"}]"#),
-            configured.replacingOccurrences(of: #""unk_token":"<unk>""#, with: #""unk_token":"<missing>""#),
             configured.replacingOccurrences(of: #""merges":[]"#, with: #""merges":[],"continuing_subword_prefix":"prefix""#),
             configured.replacingOccurrences(of: #""merges":[]"#, with: #""merges":[],"end_of_word_suffix":"</w>""#),
             configured.replacingOccurrences(of: #""pre_tokenizer":\#(preTokenizer)"#, with: #""pre_tokenizer":null"#)
