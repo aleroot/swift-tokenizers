@@ -286,6 +286,16 @@ struct TokenizerRegressionTests {
         }
     }
 
+    /// albert/albert-base-v2 serializes its Unigram model without `model.type` and names no
+    /// class, so the loader derives `AlbertTokenizer` from `config.json`.
+    @Test("AlbertTokenizer loads an untyped Unigram model")
+    func albertUntypedUnigram() throws {
+        let data: Config = ["model": ["vocab": [["<unk>", 0.0], ["a", -1.0], ["b", -2.0]], "unk_id": 0]]
+        let tokenizer = try AutoTokenizer.from(
+            tokenizerConfig: ["tokenizer_class": "AlbertTokenizer"], tokenizerData: data)
+        #expect(tokenizer.encode(text: "abc", addSpecialTokens: false) == [1, 2, 0])
+    }
+
     @Test("Negative truncation length throws without trapping")
     func negativeTruncationLength() throws {
         let data: Config = ["model": ["vocab": ["a": 0], "merges": []]]

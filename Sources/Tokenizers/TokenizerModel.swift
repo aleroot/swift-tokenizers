@@ -6,6 +6,7 @@ import Foundation
 enum TokenizerModel {
     /// `tokenizer_class` names (without a `Fast` suffix) with a known model implementation.
     static let knownTokenizers: [String: any PreTrainedTokenizerModel.Type] = [
+        "AlbertTokenizer": UnigramTokenizer.self,
         "BertTokenizer": BertTokenizer.self,
         "CodeGenTokenizer": BPETokenizer.self,
         "CodeLlamaTokenizer": BPETokenizer.self,
