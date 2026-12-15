@@ -657,9 +657,12 @@ final class BPETokenizer: PreTrainedTokenizerModel, FastTokenizingModel, @unchec
         while count > 1 {
             var best = UInt32.max
             var bestIndex = -1
-            for i in 0..<(count - 1) where ranks[i] < best {
-                best = ranks[i]
-                bestIndex = i
+            // Conditional selects instead of a branch: the branchy scan swung 25-30% with code placement.
+            for i in 0..<(count - 1) {
+                let rank = ranks[i]
+                let lower = rank < best
+                best = lower ? rank : best
+                bestIndex = lower ? i : bestIndex
             }
             guard bestIndex >= 0 else { break }
 
