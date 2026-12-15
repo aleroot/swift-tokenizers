@@ -404,7 +404,6 @@ final class BPETokenizer: PreTrainedTokenizerModel, FastTokenizingModel, @unchec
         }
         merges = built.table
         symbolCount = built.symbolCount
-        metaspaceChunking = built.chunking
         metaspaceChunkGuards = built.guards
 
         byteSymbolIds = Self.owned(byteIds)
@@ -421,6 +420,11 @@ final class BPETokenizer: PreTrainedTokenizerModel, FastTokenizingModel, @unchec
             hexa[b] = Int32(modelVocabulary.id(of: Self.hexaTokenStrings[b]) ?? -1)
         }
         hexaTokenIds = Self.owned(hexa)
+        // Without an unknown token or a complete byte fallback, unknown scalars are dropped
+        // before merging (tokenizers' BPE::merge_word), so `▁` runs can form across them.
+        let dropsUnknownScalars =
+            modelUnknownTokenId == nil && !(tokenizerData.model.byteFallback.boolean(or: false) && !hexa.contains(-1))
+        metaspaceChunking = built.chunking && !dropsUnknownScalars
 
         eosToken = addedTokenAsString(tokenizerConfig.eosToken)
         eosTokenId = eosToken.flatMap { vocab.id(of: $0) }

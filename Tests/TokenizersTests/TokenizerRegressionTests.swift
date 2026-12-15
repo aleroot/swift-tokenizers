@@ -296,6 +296,22 @@ struct TokenizerRegressionTests {
         #expect(tokenizer.encode(text: "abc", addSpecialTokens: false) == [1, 2, 0])
     }
 
+    /// With no unknown token and no byte fallback, BPE drops unknown scalars before merging
+    /// (tokenizers' `merge_word`), so `▁` on either side of them can merge into `▁▁`.
+    @Test("BPE merges across dropped unknown scalars")
+    func bpeMergesAcrossDroppedUnknowns() throws {
+        let data: Config = [
+            "model": [
+                "type": "BPE", "vocab": ["▁": 1, "a": 2, "b": 3, "ab": 4, "▁▁": 5], "merges": ["a b", "▁ ▁"],
+            ]
+        ]
+        let tokenizer = try AutoTokenizer.from(tokenizerConfig: [:], tokenizerData: data)
+        // Expectations from tokenizers 0.23.2.
+        #expect(tokenizer.encode(text: "▁🦜😀▁ꙮꙮ", addSpecialTokens: false) == [5])
+        #expect(tokenizer.encode(text: "▁a🦜▁b", addSpecialTokens: false) == [1, 2, 1, 3])
+        #expect(tokenizer.encode(text: "▁ab▁🦜▁ab", addSpecialTokens: false) == [1, 4, 5, 4])
+    }
+
     @Test("Negative truncation length throws without trapping")
     func negativeTruncationLength() throws {
         let data: Config = ["model": ["vocab": ["a": 0], "merges": []]]
