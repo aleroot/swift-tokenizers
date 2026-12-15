@@ -66,7 +66,11 @@ let maximumRegexLength = 8 << 10
 ///
 /// - `\w`, which is `[\p{Alphabetic}\p{M}\p{N}\p{Pc}]` in Oniguruma. ICU (like the `regex`
 ///   crate) adds ZWJ/ZWNJ and keeps only `\p{Nd}` of the numeric categories, so `½` and `²`
-///   are word characters for Oniguruma but not for ICU.
+///   are word characters for Oniguruma but not for ICU. `\b` and `\B` follow the same class in
+///   Oniguruma, while ICU's boundaries also skip format characters such as ZWJ.
+/// - Intervals: Ruby syntax repeats a quantified atom when another quantifier follows an
+///   interval, so `a{3}+` is `(?:a{3})+` and `a{3}?` is `(?:a{3})?`, where ICU reads a possessive
+///   or lazy `{3}`. Only a range (`{n,m}?`, `{n,}?`) is lazy. `{,m}` means `{0,m}`.
 /// - Apple's ICU gives U+F7F0–U+F8FF (its corporate private-use area) letter, mark, number,
 ///   punctuation and symbol categories; Unicode and Oniguruma classify them as `Co`. Every
 ///   `\p{…}` is therefore intersected with or extended by that range.
@@ -117,12 +121,50 @@ enum OnigurumaDialect {
             : "[\(escape)--\(applePrivateUse)]"
     }
 
-    /// Returns `pattern` with `\w` and `\W` rewritten to explicit ICU character classes, `.`
-    /// spelled out with Ruby's line semantics, and the `m` option consumed. Everything else —
-    /// including escaped backslashes, `\p{…}` blocks and nested sets — is copied through
-    /// unchanged.
+    /// The ICU spelling of `\b` (`boundary`) or `\B`, over Oniguruma's word characters.
+    private static func wordBoundary(_ boundary: Bool) -> String {
+        let word = expansion(word: true, inClass: false)
+        return boundary
+            ? "(?:(?<=\(word))(?!\(word))|(?<!\(word))(?=\(word)))"
+            : "(?:(?<=\(word))(?=\(word))|(?<!\(word))(?!\(word)))"
+    }
+
+    /// An ICU interval, the index after its Oniguruma source and whether it is a range.
+    private typealias Interval = (source: String, end: Int, isRange: Bool)
+
+    /// The Oniguruma interval at `start` (`{n}`, `{n,}`, `{n,m}` or `{,m}`) in ICU spelling, with
+    /// the index after it and whether it is a range. Anything else is a literal `{`.
+    private static func interval(in characters: [Character], at start: Int) -> Interval? {
+        var cursor = start + 1
+        var lower = ""
+        while cursor < characters.count, characters[cursor].isASCII, characters[cursor].isNumber {
+            lower.append(characters[cursor])
+            cursor += 1
+        }
+        guard cursor < characters.count else { return nil }
+        if characters[cursor] == "}" {
+            return lower.isEmpty ? nil : ("{\(lower)}", cursor + 1, false)
+        }
+        guard characters[cursor] == "," else { return nil }
+        cursor += 1
+        var upper = ""
+        while cursor < characters.count, characters[cursor].isASCII, characters[cursor].isNumber {
+            upper.append(characters[cursor])
+            cursor += 1
+        }
+        guard cursor < characters.count, characters[cursor] == "}", !(lower.isEmpty && upper.isEmpty) else {
+            return nil
+        }
+        return ("{\(lower.isEmpty ? "0" : lower),\(upper)}", cursor + 1, true)
+    }
+
+    /// Returns `pattern` with `\w`, `\W`, `\b` and `\B` rewritten over explicit ICU character
+    /// classes, `.` spelled out with Ruby's line semantics, the `m` option consumed and Ruby's
+    /// interval quantifiers made explicit. Everything else — including escaped backslashes,
+    /// `\p{…}` blocks and nested sets — is copied through unchanged.
     static func translate(_ pattern: String) -> String {
-        guard pattern.contains("\\") || pattern.contains("(?") || pattern.contains(".") else { return pattern }
+        guard pattern.contains("\\") || pattern.contains("(?") || pattern.contains(".") || pattern.contains("{")
+        else { return pattern }
         let characters = Array(pattern)
         var output = String()
         output.reserveCapacity(pattern.count + 32)
@@ -135,14 +177,51 @@ enum OnigurumaDialect {
         /// applied by spelling `.` out instead of being passed through.
         var dotAll = false
         var dotAllStack: [Bool] = []
+        /// UTF-8 offsets into `output` where the last atom outside a class and each open group
+        /// begin, so an interval followed by another quantifier can be wrapped in a group.
+        var atomStart: Int?
+        var groupStarts: [Int] = []
         var index = 0
         while index < characters.count {
             let character = characters[index]
+            if classDepth == 0 {
+                if character == "{", let atom = atomStart, let quantifier = interval(in: characters, at: index) {
+                    output += quantifier.source
+                    index = quantifier.end
+                    if quantifier.isRange, index < characters.count, characters[index] == "?" {
+                        output.append("?")
+                        index += 1
+                    }
+                    if index < characters.count, "+*?{".contains(characters[index]) {
+                        output.insert(contentsOf: "(?:", at: output.utf8.index(output.utf8.startIndex, offsetBy: atom))
+                        output.append(")")
+                    }
+                    continue
+                }
+                if character == "}" || (character == "{" && interval(in: characters, at: index) == nil) {
+                    // Oniguruma reads a brace that opens no interval as a literal; ICU refuses it.
+                    atomStart = output.utf8.count
+                    output += "\\" + String(character)
+                    index += 1
+                    continue
+                }
+                if "|^$".contains(character) {
+                    atomStart = nil
+                } else if !"*+?{)".contains(character) {
+                    atomStart = output.utf8.count
+                }
+            }
             // An escape and the character it escapes always travel together, so a literal
             // backslash can never be mistaken for the start of `\w`.
             if character == "\\", index + 1 < characters.count {
                 let escaped = characters[index + 1]
-                if escaped == "w" || escaped == "W" {
+                if (escaped == "b" || escaped == "B"), classDepth == 0 {
+                    output += wordBoundary(escaped == "b")
+                    expanded = false
+                } else if escaped == "b" {
+                    output += #"\x{8}"#  // a backspace inside a class
+                    expanded = false
+                } else if escaped == "w" || escaped == "W" {
                     output += expansion(word: escaped == "w", inClass: classDepth > 0)
                     expanded = true
                 } else if escaped == "p" || escaped == "P", index + 2 < characters.count {
@@ -173,6 +252,26 @@ enum OnigurumaDialect {
                     output.append(character)
                     output.append(escaped)
                     expanded = false
+                    // `\x{…}` carries its code point in braces; after other escapes they open an interval.
+                    if escaped == "x", index + 2 < characters.count, characters[index + 2] == "{",
+                        let close = characters[(index + 2)...].firstIndex(of: "}")
+                    {
+                        output += String(characters[(index + 2)...close])
+                        index = close + 1
+                        continue
+                    }
+                    // `\xHH` and `\uHHHH` are one atom, so a following interval repeats all of it.
+                    if escaped == "x" || escaped == "u" {
+                        var cursor = index + 2
+                        while cursor < min(characters.count, index + (escaped == "x" ? 4 : 6)),
+                            characters[cursor].isHexDigit
+                        {
+                            output.append(characters[cursor])
+                            cursor += 1
+                        }
+                        index = cursor
+                        continue
+                    }
                 }
                 index += 2
                 continue
@@ -201,6 +300,7 @@ enum OnigurumaDialect {
                     }
                     if cursor < characters.count, characters[cursor] == ":", cursor > index + 2 {
                         dotAllStack.append(dotAll)
+                        groupStarts.append(output.utf8.count)
                         dotAll = nextDotAll
                         output += options.isEmpty || options == "-" ? "(?:" : "(?" + options + ":"
                         index = cursor + 1
@@ -209,8 +309,10 @@ enum OnigurumaDialect {
                 }
                 if character == "(" {
                     dotAllStack.append(dotAll)
+                    groupStarts.append(output.utf8.count)
                 } else if character == ")" {
                     dotAll = dotAllStack.popLast() ?? false
+                    atomStart = groupStarts.popLast()
                 } else if character == "." {
                     output += dotAll ? #"[\s\S]"# : #"[^\n]"#
                     index += 1

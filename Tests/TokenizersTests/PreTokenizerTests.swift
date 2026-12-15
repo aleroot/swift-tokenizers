@@ -594,6 +594,57 @@ struct OnigurumaDialectTests {
         #expect(normalizer.normalize(text: "a\n  b\n  c") == "a\nb\nc")
     }
 
+    /// Expectations from `tokenizers` 0.23.2 `Split(Regex(pattern), "isolated")`.
+    private func isolated(_ pattern: String, _ text: String) throws -> [String] {
+        try SplitPreTokenizer(config: ["pattern": ["Regex": Config(pattern)], "behavior": "Isolated", "invert": false])
+            .preTokenize(text: text)
+    }
+
+    /// Oniguruma's `\b` sits between its word characters and the rest: `²` is a word character
+    /// and ZWJ is not, while ICU's boundaries treat `²` as a non-word and skip ZWJ.
+    @Test("Word boundaries follow Oniguruma's word class")
+    func wordBoundaries() throws {
+        let cohere2 = #"\d{1,3}(?=(?:\d{3})*\b)"#  // trl-internal-testing/tiny-Cohere2ForCausalLM
+        #expect(try isolated(cohere2, "1234² 5678") == ["1234² ", "5", "678"])
+        #expect(try isolated(cohere2, "x1234\u{200D}5") == ["x", "1", "234", "\u{200D}", "5"])
+        #expect(try isolated(cohere2, "1234 5678") == ["1", "234", " ", "5", "678"])
+        #expect(try isolated(cohere2, "12½") == ["12½"])
+        #expect(try isolated(#"\b\w+\b"#, "a²b c") == ["a²b", " ", "c"])
+        #expect(try isolated(#"\b\w+\b"#, "x\u{200D}y") == ["x", "\u{200D}", "y"])
+        #expect(try isolated(#"\B\d"#, "a12 3") == ["a", "1", "2", " 3"])
+        #expect(try isolated(#"[\b]"#, "a\u{8}b") == ["a", "\u{8}", "b"])  // a backspace in a class
+    }
+
+    /// In Ruby syntax a quantifier after an interval repeats the quantified atom; ICU reads
+    /// `{n}+` as possessive and `{n}?` as lazy.
+    @Test("Interval quantifiers follow Ruby syntax")
+    func intervals() throws {
+        let ernie = #"\A\p{Nd}{1,2}(?=\p{Nd}{3}+\z)"#  // baidu/ERNIE-5.5-Flash-Base
+        #expect(try isolated(ernie, "1234567") == ["1", "234567"])
+        #expect(try isolated(ernie, "12345") == ["12", "345"])
+        #expect(try isolated(ernie, "123456") == ["123456"])
+        #expect(try isolated(#"a{2}+"#, "aaaaaaa") == ["aaaaaa", "a"])
+        #expect(try isolated(#"a{2}*b"#, "aaaab") == ["aaaab"])
+        #expect(try isolated(#"a{2}?b"#, "ab") == ["a", "b"])
+        #expect(try isolated(#"a{2}?b"#, "aab") == ["aab"])
+        #expect(try isolated(#"a{1,2}?"#, "aaa") == ["a", "a", "a"])
+        #expect(try isolated(#"a{1,2}?+"#, "aaa") == ["aaa"])
+        #expect(try isolated(#"a{2}+?"#, "aaaaa") == ["aa", "aa", "a"])
+        #expect(try isolated(#"(?:ab){2}+"#, "ababababa") == ["abababab", "a"])
+        #expect(try isolated(#"[ab]{2}+"#, "ababa") == ["abab", "a"])
+        #expect(try isolated(#"a{,2}"#, "aaaaa") == ["aa", "aa", "a"])
+        #expect(try isolated(#"a{2}{3}"#, "aaaaaaa") == ["aaaaaa", "a"])
+        #expect(try isolated(#"x{a}|x{,}"#, "x{a}x{,}") == ["x{a}", "x{,}"])
+        #expect(OnigurumaDialect.translate(#"\d{3}+"#) == #"(?:\d{3})+"#)
+        #expect(OnigurumaDialect.translate(#"(a|b){2}?"#) == #"(?:(a|b){2})?"#)
+        #expect(OnigurumaDialect.translate(#"a{2,}?b{,3}"#) == #"a{2,}?b{0,3}"#)
+        #expect(OnigurumaDialect.translate(#"[0-9]{3}"#) == #"[0-9]{3}"#)
+        #expect(OnigurumaDialect.translate(#"\x{41}{2}[\x{42}]"#) == #"\x{41}{2}[\x{42}]"#)
+        #expect(try isolated(#"\x{41}{2}+"#, "AAAAA") == ["AAAA", "A"])
+        #expect(OnigurumaDialect.translate(#"\x61{3}+"#) == #"(?:\x61{3})+"#)
+        #expect(try isolated(#"\x41{2}+"#, "AAAAA") == ["AAAA", "A"])
+    }
+
     @Test("Only \\n is a line terminator, as in Ruby syntax")
     func lineTerminators() throws {
         // `$` matches between `\r` and `\n`; `.` matches `\r`, NEL and the Unicode separators.
