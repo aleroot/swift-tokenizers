@@ -374,7 +374,7 @@ final class BPETokenizer: PreTrainedTokenizerModel, FastTokenizingModel, @unchec
         for b in 0..<256 {
             byteIds[b] = modelVocabulary.id(ofScalar: Unicode.Scalar(ByteLevelAlphabet.byteToScalar[b])!)
         }
-        if let modelUnknown, modelUnknownTokenId == nil {
+        if modelUnknown != nil, modelUnknownTokenId == nil {
             // A complete ByteLevel alphabet makes the missing BPE fallback unreachable, as for
             // poolside/Laguna-XS.2, whose `[UNK]` is in neither vocabulary. An added token keeps
             // its serialized ID for the wrapper.
